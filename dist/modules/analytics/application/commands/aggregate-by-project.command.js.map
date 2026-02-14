@@ -1,0 +1,1 @@
+{"version":3,"file":"aggregate-by-project.command.js","sourceRoot":"","sources":["../../../../../src/modules/analytics/application/commands/aggregate-by-project.command.ts"],"names":[],"mappings":";;;AAKA,MAAa,yBAAyB;IAIpC,YAAY,MAAuC;QACjD,IAAI,CAAC,UAAU,GAAG,MAAM,CAAC,UAAU,CAAC;QACpC,IAAI,CAAC,UAAU,GAAG,MAAM,CAAC,UAAU,CAAC;IACtC,CAAC;CACF;AARD,8DAQC"}

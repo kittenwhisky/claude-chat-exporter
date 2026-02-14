@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+const { bootstrap } = require('../dist/main-no-db.js');
+bootstrap().catch((error) => {
+  console.error('Fatal error:', error);
+  process.exit(1);
+});

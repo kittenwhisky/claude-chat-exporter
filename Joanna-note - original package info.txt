@@ -1,0 +1,4 @@
+Joanna renamed the package from "Claude Code Exporter" to "Claude Chat Exporter"
+
+https://www.npmjs.com/package/claude-code-exporter
+website https://lobehub.com/mcp/developerisnow-claude-code-exporter
