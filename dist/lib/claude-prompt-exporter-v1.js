@@ -65,6 +65,7 @@ class ClaudePromptExporterV1 {
             aggregate: options.aggregate || false,
             period: options.period || '',
             periodGroup: options.periodGroup || '',
+            sessionDir: options.sessionDir || '',
             extractStructured: options.extractStructured || false,
             generateMermaid: options.generateMermaid || false,
         };
@@ -251,6 +252,9 @@ class ClaudePromptExporterV1 {
             .replace(/_/g, '-');
     }
     findSessionDirectory() {
+        if (this.options.sessionDir) {
+            return this.options.sessionDir;
+        }
         const isDesktopSessions = this.claudeHome.includes('claude_desktop_sessions');
         if (isDesktopSessions) {
             const projectName = path.basename(this.projectPath);
@@ -359,12 +363,16 @@ class ClaudePromptExporterV1 {
             systemMessages: 0,
             skippedMessages: 0,
         };
+        let customTitle = null;
         const content = fs.readFileSync(filepath, 'utf8');
         const lines = content.split('\n').filter((line) => line.trim());
         stats.totalLines = lines.length;
         lines.forEach((line, index) => {
             try {
                 const data = JSON.parse(line);
+                if (data.type === 'custom-title' && data.customTitle) {
+                    customTitle = data.customTitle;
+                }
                 const message = this.extractMessage(data, index);
                 if (message) {
                     if (this.shouldIncludeMessage(message)) {
@@ -397,7 +405,7 @@ class ClaudePromptExporterV1 {
         };
         this.log(`Session ${sessionId}: ${modeText[this.options.exportMode]} found, ${stats.skippedMessages} skipped`);
         const lastTimestamp = messages.length > 0 ? messages[messages.length - 1].timestamp : null;
-        return { sessionId, messages, stats, lastTimestamp };
+        return { sessionId, messages, stats, lastTimestamp, customTitle, sourceFile: filepath };
     }
     extractMessage(data, index) {
         if (!data.message || !data.message.role) {
@@ -568,8 +576,8 @@ class ClaudePromptExporterV1 {
             const originalMode = this.options.exportMode;
             this.options.exportMode = ExportMode.FULL_CONVERSATION;
             const allSessions = this.extractMessages();
-            allSessions.forEach(({ sessionId, messages, stats, lastTimestamp }) => {
-                const title = this.generateTitle(messages, ExportMode.PROMPTS_ONLY);
+            allSessions.forEach(({ sessionId, messages, stats, lastTimestamp, customTitle, sourceFile }) => {
+                const title = customTitle || this.generateTitle(messages, ExportMode.PROMPTS_ONLY);
                 const timestamp = this.getTimestamp();
                 const dirName = `${timestamp}-${title}`;
                 const sessionOutputDir = path.join(absoluteOutputDir, this.sanitizeFilename(dirName));
@@ -584,14 +592,14 @@ class ClaudePromptExporterV1 {
                             assistantMessages: modeMessages.filter((m) => m.role === MessageRole.ASSISTANT).length,
                             systemMessages: modeMessages.filter((m) => m.role === MessageRole.SYSTEM).length,
                         };
-                        this.exportSessionMarkdown(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp);
-                        this.exportSessionJSON(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp);
+                        this.exportSessionMarkdown(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp, sourceFile);
+                        this.exportSessionJSON(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp, sourceFile);
                         if (mode === ExportMode.OUTPUTS_ONLY ||
                             mode === ExportMode.FULL_CONVERSATION) {
-                            this.exportSessionTXT(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp);
+                            this.exportSessionTXT(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp, sourceFile);
                         }
                         if (this.options.generateMermaid) {
-                            this.exportSessionOverview(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp);
+                            this.exportSessionOverview(sessionOutputDir, sessionId, modeMessages, modeStats, title, timestamp, sourceFile);
                         }
                     }
                 });
@@ -615,20 +623,20 @@ class ClaudePromptExporterV1 {
                 console.log(`No sessions with ${modeText[this.options.exportMode] || 'messages'} found.`);
                 return { sessionsExported: 0, totalMessages: 0, projectsProcessed: 0 };
             }
-            sessions.forEach(({ sessionId, messages, stats, lastTimestamp }) => {
-                const title = this.generateTitle(messages, this.options.exportMode);
+            sessions.forEach(({ sessionId, messages, stats, lastTimestamp, customTitle, sourceFile }) => {
+                const title = customTitle || this.generateTitle(messages, this.options.exportMode);
                 const timestamp = this.getTimestamp();
                 if (this.options.exportFormat === ExportFormat.MARKDOWN) {
-                    this.exportSessionMarkdown(absoluteOutputDir, sessionId, messages, stats, title, timestamp);
+                    this.exportSessionMarkdown(absoluteOutputDir, sessionId, messages, stats, title, timestamp, sourceFile);
                 }
                 else if (this.options.exportFormat === ExportFormat.JSON) {
-                    this.exportSessionJSON(absoluteOutputDir, sessionId, messages, stats, title, timestamp);
+                    this.exportSessionJSON(absoluteOutputDir, sessionId, messages, stats, title, timestamp, sourceFile);
                 }
                 else if (this.options.exportFormat === ExportFormat.TXT) {
-                    this.exportSessionTXT(absoluteOutputDir, sessionId, messages, stats, title, timestamp);
+                    this.exportSessionTXT(absoluteOutputDir, sessionId, messages, stats, title, timestamp, sourceFile);
                 }
                 if (this.options.generateMermaid) {
-                    this.exportSessionOverview(absoluteOutputDir, sessionId, messages, stats, title, timestamp);
+                    this.exportSessionOverview(absoluteOutputDir, sessionId, messages, stats, title, timestamp, sourceFile);
                 }
                 const lastActivity = lastTimestamp
                     ? new Date(lastTimestamp).toLocaleString()
@@ -662,21 +670,61 @@ class ClaudePromptExporterV1 {
             totalPrompts: totalMessagesExported,
         };
     }
-    exportSessionMarkdown(outputDir, sessionId, messages, stats, title, timestamp) {
-        const suffix = this.getModeSuffix();
-        const modePrefix = this.getModePrefix();
-        const filename = this.options.exportFormat === ExportFormat.BOTH
-            ? this.sanitizeFilename(`${modePrefix}-${timestamp}-${title}-${sessionId}.md`)
-            : this.sanitizeFilename(`${sessionId}-${title}${suffix}.md`);
-        const content = this.formatMarkdown(sessionId, messages, stats);
-        fs.writeFileSync(path.join(outputDir, filename), content);
+    formatCreationDate(messages) {
+        if (messages.length > 0 && messages[0].timestamp) {
+            const d = new Date(messages[0].timestamp);
+            const yy = String(d.getFullYear()).slice(2);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return `${yy}${mm}${dd}`;
+        }
+        return this.getTimestamp().slice(2, 8);
     }
-    exportSessionJSON(outputDir, sessionId, messages, stats, title, timestamp) {
-        const suffix = this.getModeSuffix();
-        const modePrefix = this.getModePrefix();
-        const filename = this.options.exportFormat === ExportFormat.BOTH
-            ? this.sanitizeFilename(`${modePrefix}-${timestamp}-${title}-${sessionId}.json`)
-            : this.sanitizeFilename(`${sessionId}-${title}${suffix}.json`);
+    shouldWriteFile(destPath, sourceFile) {
+        if (!sourceFile || !fs.existsSync(destPath)) return true;
+        try {
+            const destStat = fs.statSync(destPath);
+            const srcStat = fs.statSync(sourceFile);
+            if (destStat.birthtimeMs === srcStat.birthtimeMs || Math.abs(destStat.birthtimeMs - srcStat.birthtimeMs) < 1000) {
+                if (srcStat.mtimeMs <= destStat.mtimeMs) {
+                    this.log(`Skipping ${path.basename(destPath)}: already up to date`);
+                    return false;
+                }
+            }
+        }
+        catch (e) {}
+        return true;
+    }
+    copyFileTimestamps(destPath, sourcePath) {
+        try {
+            const stat = fs.statSync(sourcePath);
+            fs.utimesSync(destPath, stat.atime, stat.mtime);
+            if (process.platform === 'win32') {
+                const { execSync } = require('child_process');
+                const ps = `(Get-Item '${destPath.replace(/'/g, "''")}').CreationTime = (Get-Item '${sourcePath.replace(/'/g, "''")}').CreationTime`;
+                execSync(`powershell -Command "${ps}"`, { stdio: 'ignore' });
+            }
+        }
+        catch (e) {
+            this.log(`Could not copy file timestamps: ${e.message}`);
+        }
+    }
+    buildFilename(messages, title, ext, sessionId) {
+        const date = this.formatCreationDate(messages);
+        return this.sanitizeFilename(`${date} claude - ${title} - ${sessionId}.${ext}`);
+    }
+    exportSessionMarkdown(outputDir, sessionId, messages, stats, title, timestamp, sourceFile) {
+        const filename = this.buildFilename(messages, title, 'md', sessionId);
+        const filepath = path.join(outputDir, filename);
+        if (!this.shouldWriteFile(filepath, sourceFile)) return;
+        const content = this.formatMarkdown(sessionId, messages, stats, title);
+        fs.writeFileSync(filepath, content);
+        if (sourceFile) this.copyFileTimestamps(filepath, sourceFile);
+    }
+    exportSessionJSON(outputDir, sessionId, messages, stats, title, timestamp, sourceFile) {
+        const filename = this.buildFilename(messages, title, 'json', sessionId);
+        const filepath = path.join(outputDir, filename);
+        if (!this.shouldWriteFile(filepath, sourceFile)) return;
         const jsonData = {
             sessionId,
             exportMode: this.options.exportMode,
@@ -707,15 +755,17 @@ class ClaudePromptExporterV1 {
                 return msgData;
             }),
         };
-        fs.writeFileSync(path.join(outputDir, filename), JSON.stringify(jsonData, null, 2));
+        fs.writeFileSync(filepath, JSON.stringify(jsonData, null, 2));
+        if (sourceFile) this.copyFileTimestamps(filepath, sourceFile);
     }
-    exportSessionTXT(outputDir, sessionId, messages, stats, title, timestamp) {
-        const suffix = this.getModeSuffix();
-        const modePrefix = this.getModePrefix();
-        const filename = this.sanitizeFilename(`${modePrefix}-${timestamp}-${title}-${sessionId}.txt`);
-        let content = `Claude Session Export
+    exportSessionTXT(outputDir, sessionId, messages, stats, title, timestamp, sourceFile) {
+        const filename = this.buildFilename(messages, title, 'txt', sessionId);
+        const filepath = path.join(outputDir, filename);
+        if (!this.shouldWriteFile(filepath, sourceFile)) return;
+        let content = `Claude Session Export : ${title}
 ===================
 
+Session Name: ${title}
 Session ID: ${sessionId}
 Export Mode: ${this.getExportModeLabel()}
 Total Messages: ${messages.length}
@@ -763,10 +813,12 @@ Export Date: ${new Date().toLocaleString()}
                 content += msg.content + '\n\n';
             });
         }
-        fs.writeFileSync(path.join(outputDir, filename), content);
+        fs.writeFileSync(filepath, content);
+        if (sourceFile) this.copyFileTimestamps(filepath, sourceFile);
     }
-    exportSessionOverview(outputDir, sessionId, messages, stats, title, timestamp) {
-        const filename = this.sanitizeFilename(`overview-${timestamp}-${title}-${sessionId}.md`);
+    exportSessionOverview(outputDir, sessionId, messages, stats, title, timestamp, sourceFile) {
+        const date = this.formatCreationDate(messages);
+        const filename = this.sanitizeFilename(`${date} claude - ${title} overview - ${sessionId}.md`);
         const mermaidDiagram = this.mermaidGenerator.generateMermaidDiagram(messages);
         const thinkingBlocks = [];
         const insights = [];
@@ -863,7 +915,10 @@ Export Date: ${new Date().toLocaleString()}
             });
             markdownContent += `\`\`\`\n`;
         }
-        fs.writeFileSync(path.join(outputDir, filename), markdownContent);
+        const overviewPath = path.join(outputDir, filename);
+        if (!this.shouldWriteFile(overviewPath, sourceFile)) return;
+        fs.writeFileSync(overviewPath, markdownContent);
+        if (sourceFile) this.copyFileTimestamps(overviewPath, sourceFile);
     }
     getTimestamp() {
         const now = new Date();
@@ -897,15 +952,15 @@ Export Date: ${new Date().toLocaleString()}
     sanitizeFilename(filename) {
         return filename
             .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-            .replace(/\s+/g, '-')
             .replace(/--+/g, '-')
             .replace(/^-+|-+$/g, '');
     }
-    formatMarkdown(sessionId, messages, stats) {
+    formatMarkdown(sessionId, messages, stats, title) {
         const firstTimestamp = messages[0].timestamp;
         const lastTimestamp = messages[messages.length - 1].timestamp;
-        let md = `# Claude Session Export\n\n`;
+        let md = `# Claude Session Export : ${title}\n\n`;
         md += `## Session Information\n\n`;
+        md += `- **Session Name**: \`${title}\`\n`;
         md += `- **Session ID**: \`${sessionId}\`\n`;
         md += `- **Export Mode**: ${this.getExportModeLabel()}\n`;
         if (this.options.exportMode === ExportMode.FULL_CONVERSATION) {
@@ -1175,10 +1230,7 @@ Export Date: ${new Date().toLocaleString()}
             for (const entry of entries) {
                 const fullPath = path.join(claudeProjectsPath, entry);
                 if (fs.statSync(fullPath).isDirectory()) {
-                    const isDesktopSessions = claudeProjectsPath.includes('claude_desktop_sessions');
-                    if (isDesktopSessions || entry.startsWith('-')) {
-                        projects.push(fullPath);
-                    }
+                    projects.push(fullPath);
                 }
             }
         }

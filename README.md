@@ -9,6 +9,8 @@
 
 Claude Code Exporter is a powerful TypeScript tool that helps you extract, organize, and analyze your Claude AI conversations. Whether you need to document your AI-assisted development sessions, create knowledge bases, or analyze conversation patterns, this tool provides comprehensive export capabilities with multiple formats and intelligent aggregation features.
 
+> **Based on [Claude Code Exporter](https://www.npmjs.com/package/claude-code-exporter) by [developerisnow](https://github.com/developerisnow).** This project is a fork with modifications. See the original on [npm](https://www.npmjs.com/package/claude-code-exporter) or [LobeHub](https://lobehub.com/mcp/developerisnow-claude-code-exporter).
+
 ## 🚀 Quick Start
 
 ```bash
@@ -87,6 +89,48 @@ claude-prompts --aggregate -o ./all-prompts
 # Export everything in all formats
 claude-prompts --full --both
 ```
+
+## 🔍 Advanced Export Flags
+
+### `--structured` — Extract Structured Data
+
+When enabled, each assistant message in the export is parsed to extract and separately surface these categories:
+
+- **Thinking** — Claude's extended thinking/reasoning blocks
+- **Insights** — Key observations surfaced by Claude (matched via `★ Insight` patterns)
+- **Tasks** — Subagent launches via the `Task` tool, capturing description, prompt, and agent type
+- **File Actions** — `Read`, `Write`, `Edit`, `MultiEdit`, `Create`, `Delete` tool calls with file path and line count
+- **Bash Commands** — Shell commands with their description, stdout/stderr, and exit code
+- **Agent Responses** — Subagent completion statuses (tool use count, tokens, duration)
+
+In markdown output these appear as labeled subsections per message. In JSON output they are nested `structuredContent` objects, useful for programmatic analysis.
+
+### `--mermaid` — Generate Sequence Diagrams
+
+Generates a Mermaid sequence diagram (`.mmd` file) for each exported session, visualizing the conversation flow between four participants:
+
+- **User** — sends prompts
+- **Assistant** — processes and responds (emoji varies by model: 🧠 Opus, 👷 Sonnet, 🐕 Haiku)
+- **SubAgent** — handles delegated tasks
+- **FileSystem** — target of file operations and bash commands
+
+Each turn becomes an arrow in the diagram (e.g. user prompt → assistant thinking → subagent task → file write → response). Failed bash commands are annotated with error notes. The output is a standard Mermaid `sequenceDiagram` block in a markdown file, renderable by GitHub, VS Code, or any Mermaid-compatible viewer.
+
+### `-v`, `--verbose` — Debug Logging
+
+Prints `[DEBUG]`-prefixed messages showing internal decision-making:
+
+- **Path resolution** — which Claude home directory was detected, environment variables checked, encoded path lookups
+- **Session discovery** — number of session files found, candidate matching details
+- **Message parsing** — content types, extracted lengths, skipped/filtered messages per mode, invalid JSON lines
+- **File operations** — skipped files (already up to date), timestamp copy errors
+- **Error details** — errors reading project directories, processing individual sessions, checking session dates
+
+Useful for diagnosing why sessions aren't being found or exports are missing expected content.
+
+### `--merge` — Merge Sessions into a Single File
+
+Instead of exporting each session as a separate file, combines all sessions into a single output file. The merged file includes a table of contents with session titles, date ranges, and message counts, followed by the full content of each session separated by horizontal rules. Use `--split` (the default) to revert to per-session files.
 
 ## 📦 Installation
 
